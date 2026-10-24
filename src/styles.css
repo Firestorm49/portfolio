@@ -330,3 +330,18 @@ a { color: inherit; text-decoration: none; }
   .hero__stats { gap: 20px; }
   .wrap { padding: 0 16px; }
 }
+
+/* ---------- domain table of contents ---------- */
+.toc {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 28px;
+}
+
+.toc .chip:hover {
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.section { scroll-margin-top: 24px; }

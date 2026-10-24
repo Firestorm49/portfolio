@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { RouterView, RouterLink } from 'vue-router';
+import { projects } from '@/data/projects';
 </script>
 
 <template>
@@ -20,7 +21,7 @@ import { RouterView, RouterLink } from 'vue-router';
     <RouterView />
 
     <footer class="site-footer">
-      <p>Portfolio applicatif — Sigma File Manager, WorkspaceManager, JiraSprintProject, UpdateSoftChecker, localhost-dashboard.</p>
+      <p>Portfolio applicatif — {{ projects.length }} projets : plateforme de jeux, applications métier, outils de bureau et IA.</p>
     </footer>
   </div>
 </template>

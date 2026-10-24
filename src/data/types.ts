@@ -10,6 +10,16 @@ export type SubComponent = {
   tags?: string[];
 };
 
+/** Home page sections, in display order. */
+export const CATEGORIES = [
+  'Plateforme de jeux LagRift',
+  'Applications métier & web',
+  'Outils de bureau',
+  'IA & création',
+] as const;
+
+export type Category = (typeof CATEGORIES)[number];
+
 export type Project = {
   id: string;
   name: string;
@@ -18,7 +28,9 @@ export type Project = {
   description: string;
   /** Short label used on the card, e.g. "Application de bureau". */
   kind: string;
-  status: 'En développement actif' | 'Fonctionnel' | 'Stable';
+  status: 'En développement actif' | 'Fonctionnel' | 'Stable' | 'Prototype' | 'Contribution open source';
+  /** Section of the home page the project is listed in. */
+  category: Category;
   year: string;
   platforms: string[];
   stack: string[];

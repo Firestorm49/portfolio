@@ -9,7 +9,7 @@ const project = computed(() => getProject(route.params.id as string));
 
 <template>
   <main class="wrap" v-if="project" :style="{ '--card-accent': project.accent }">
-    <RouterLink to="/" class="back">← Toutes les applications</RouterLink>
+    <RouterLink to="/" class="back">← Tous les projets</RouterLink>
 
     <header class="detail__head">
       <div class="chips">
