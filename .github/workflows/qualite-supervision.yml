@@ -1,0 +1,393 @@
+# Qualité et supervision — même fichier dans chaque dépôt.
+#
+# Trois choses, et aucune ne fait échouer la construction du dépôt :
+#   1. SonarQube : analyse du code, porte de qualité lue et exportée (non bloquante) ;
+#   2. Sécurité : vulnérabilités des dépendances (Syft + Grype), secrets dans l'historique (Gitleaks) ;
+#   3. Export : métriques vers le Pushgateway (Prometheus -> Grafana), détail vers Loki.
+#
+# Secrets et variables attendus — une étape dont le réglage manque est SAUTÉE avec une note :
+#   secrets   : SONAR_TOKEN ; TS_AUTHKEY, ou TS_OAUTH_CLIENT_ID + TS_OAUTH_SECRET
+#   variables : SONAR_HOST_URL, PUSHGATEWAY_URL, LOKI_URL (acceptés aussi en secrets)
+#
+# SonarQube, le Pushgateway et Loki tournent sur le PC : le runner les joint par Tailscale.
+# PC éteint = analyse et export sautés, jamais une CI rouge pour autant.
+#
+# Aucun artefact n'est utilisé : le quota de stockage d'artefacts du compte est plein,
+# les mesures passent d'un job à l'autre par les sorties (outputs).
+
+name: Qualité et supervision
+
+on:
+  push:
+    branches: [develop, main, master, principale]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: qualite-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PROJET: ${{ github.event.repository.name }}
+
+jobs:
+  # ── 1. DÉTECTION ─────────────────────────────────────────────────────────
+  # Le même fichier sert à tous les dépôts : la pile est lue ici, pas écrite à la main.
+  detection:
+    name: Détection
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      pile: ${{ steps.pile.outputs.pile }}
+      os: ${{ steps.pile.outputs.os }}
+      solution: ${{ steps.pile.outputs.solution }}
+      java: ${{ steps.pile.outputs.java }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Pile technique
+        id: pile
+        shell: bash
+        run: |
+          solution=$(find . -maxdepth 3 \( -name '*.slnx' -o -name '*.sln' \) \
+            -not -path '*/node_modules/*' -not -path './.git/*' | sort | head -1)
+          if [ -n "$solution" ]; then
+            echo "pile=dotnet" >> "$GITHUB_OUTPUT"
+            echo "solution=${solution#./}" >> "$GITHUB_OUTPUT"
+            # WPF, WinForms, WinUI ou cible -windows : ne se construit que sous Windows.
+            if grep -rqsE 'UseWPF>true|UseWindowsForms>true|UseWinUI>true|net[0-9.]+-windows' \
+                 --include='*.csproj' --include='*.props' .; then
+              echo "os=windows-latest" >> "$GITHUB_OUTPUT"
+            else
+              echo "os=ubuntu-latest" >> "$GITHUB_OUTPUT"
+            fi
+          else
+            echo "pile=generique" >> "$GITHUB_OUTPUT"
+            echo "solution=" >> "$GITHUB_OUTPUT"
+            echo "os=ubuntu-latest" >> "$GITHUB_OUTPUT"
+          fi
+          if find . -name '*.java' -not -path '*/build/*' -not -path '*/node_modules/*' | grep -q .; then
+            echo "java=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "java=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  # ── 2. SONARQUBE ─────────────────────────────────────────────────────────
+  sonar:
+    name: SonarQube
+    needs: detection
+    runs-on: ${{ needs.detection.outputs.os }}
+    timeout-minutes: 40
+    env:
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+      SONAR_HOST_URL: ${{ vars.SONAR_HOST_URL || secrets.SONAR_HOST_URL }}
+      TS_OAUTH_CLIENT_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+      TS_AUTHKEY: ${{ secrets.TS_AUTHKEY }}
+      SOLUTION: ${{ needs.detection.outputs.solution }}
+    outputs:
+      mesures: ${{ steps.resultats.outputs.mesures }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          # Sonar rattache chaque ligne à son commit : sans l'historique complet, tout paraît neuf.
+          fetch-depth: 0
+
+      - name: SonarQube n'est pas configuré
+        if: env.SONAR_TOKEN == '' || env.SONAR_HOST_URL == ''
+        shell: bash
+        run: echo "::notice title=SonarQube non configuré::SONAR_TOKEN ou SONAR_HOST_URL manquant — analyse sautée."
+
+      # L'action Tailscale ne tourne que sous Linux ; un runner Windows joint Sonar s'il est public.
+      - name: Rejoindre Tailscale (clef)
+        if: env.SONAR_TOKEN != '' && env.TS_AUTHKEY != '' && runner.os == 'Linux'
+        continue-on-error: true
+        uses: tailscale/github-action@v4
+        with:
+          authkey: ${{ secrets.TS_AUTHKEY }}
+
+      - name: Rejoindre Tailscale (client OAuth)
+        if: env.SONAR_TOKEN != '' && env.TS_AUTHKEY == '' && env.TS_OAUTH_CLIENT_ID != '' && runner.os == 'Linux'
+        continue-on-error: true
+        uses: tailscale/github-action@v4
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
+          tags: tag:ci
+
+      - name: SonarQube est-il joignable ?
+        id: sonar
+        if: env.SONAR_TOKEN != '' && env.SONAR_HOST_URL != ''
+        shell: bash
+        run: |
+          if curl --silent --max-time 20 --output /dev/null "${SONAR_HOST_URL%/}/api/system/status"; then
+            echo "joignable=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "joignable=false" >> "$GITHUB_OUTPUT"
+            echo "::warning title=SonarQube injoignable::serveur sans réponse (PC éteint ou réseau privé coupé) — analyse sautée."
+          fi
+
+      # ── .NET : le scanner encadre la construction ──
+      - uses: actions/setup-java@v5
+        if: steps.sonar.outputs.joignable == 'true' && needs.detection.outputs.pile == 'dotnet'
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: SDK .NET (global.json)
+        if: steps.sonar.outputs.joignable == 'true' && needs.detection.outputs.pile == 'dotnet' && hashFiles('global.json') != ''
+        uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+
+      - name: SDK .NET (versions courantes)
+        if: steps.sonar.outputs.joignable == 'true' && needs.detection.outputs.pile == 'dotnet' && hashFiles('global.json') == ''
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: |
+            8.0.x
+            9.0.x
+            10.0.x
+
+      - name: Analyse .NET
+        if: steps.sonar.outputs.joignable == 'true' && needs.detection.outputs.pile == 'dotnet'
+        continue-on-error: true
+        shell: bash
+        run: |
+          dotnet tool install dotnet-sonarscanner --tool-path ./.sonar-outil
+          ./.sonar-outil/dotnet-sonarscanner begin \
+            /k:"$PROJET" /n:"$PROJET" \
+            /d:sonar.host.url="${SONAR_HOST_URL%/}" \
+            /d:sonar.token="$SONAR_TOKEN"
+          dotnet build "$SOLUTION" -c Release
+          ./.sonar-outil/dotnet-sonarscanner end /d:sonar.token="$SONAR_TOKEN"
+
+      # ── Autres piles (Node, Rust, Kotlin, Python, Godot…) : scanner générique ──
+      - name: Préparer le scanner générique
+        if: steps.sonar.outputs.joignable == 'true' && needs.detection.outputs.pile != 'dotnet'
+        shell: bash
+        env:
+          JAVA_PRESENT: ${{ needs.detection.outputs.java }}
+        run: |
+          # Le capteur Java exige des classes compilées : un dossier vide permet d'analyser sans elles.
+          mkdir -p .sonar-vide
+          args="-Dsonar.projectKey=$PROJET -Dsonar.projectName=$PROJET"
+          args="$args -Dsonar.exclusions=**/node_modules/**,**/target/**,**/build/**,**/dist/**,**/bin/**,**/obj/**"
+          if [ "$JAVA_PRESENT" = "true" ]; then
+            args="$args -Dsonar.java.binaries=.sonar-vide"
+          fi
+          echo "SONAR_ARGS=$args" >> "$GITHUB_ENV"
+
+      - name: Analyse
+        if: steps.sonar.outputs.joignable == 'true' && needs.detection.outputs.pile != 'dotnet'
+        continue-on-error: true
+        uses: SonarSource/sonarqube-scan-action@v8
+        with:
+          args: ${{ env.SONAR_ARGS }}
+
+      # La porte de qualité est LUE, pas imposée : la rendre bloquante sur des dépôts qui ne
+      # l'ont jamais passée mettrait toutes les CI au rouge d'un coup. Son état part au tableau de bord.
+      - name: Résultats Sonar
+        id: resultats
+        if: always() && steps.sonar.outputs.joignable == 'true'
+        continue-on-error: true
+        shell: bash
+        run: |
+          rapport=$(find . \( -path '*/.sonarqube/*' -o -path '*/.scannerwork/*' \) -name report-task.txt | head -1)
+          porte=-1
+          if [ -n "$rapport" ]; then
+            tache=$(grep '^ceTaskUrl=' "$rapport" | cut -d= -f2-)
+            for _ in $(seq 1 60); do
+              etat=$(curl -s -u "$SONAR_TOKEN:" "$tache" | jq -r '.task.status')
+              case "$etat" in SUCCESS|FAILED|CANCELED) break ;; esac
+              sleep 5
+            done
+            analyse=$(curl -s -u "$SONAR_TOKEN:" "$tache" | jq -r '.task.analysisId // empty')
+            if [ -n "$analyse" ]; then
+              statut=$(curl -s -u "$SONAR_TOKEN:" "${SONAR_HOST_URL%/}/api/qualitygates/project_status?analysisId=$analyse" | jq -r '.projectStatus.status')
+              case "$statut" in OK) porte=1 ;; ERROR) porte=0 ;; esac
+              echo "::notice title=Porte de qualité::$statut"
+            fi
+          fi
+          {
+            echo "# TYPE ci_sonar_quality_gate gauge"
+            echo "ci_sonar_quality_gate $porte"
+            echo "# TYPE ci_sonar_measure gauge"
+            curl -s -u "$SONAR_TOKEN:" \
+              "${SONAR_HOST_URL%/}/api/measures/component?component=$PROJET&metricKeys=bugs,vulnerabilities,code_smells,security_hotspots,coverage,duplicated_lines_density,ncloc,sqale_index,reliability_rating,security_rating" \
+              | jq -r '.component.measures[]? | "ci_sonar_measure{metrique=\"\(.metric)\"} \(.value)"'
+          } > sonar.prom
+          cat sonar.prom
+          echo "mesures=$(base64 -w0 < sonar.prom)" >> "$GITHUB_OUTPUT"
+
+  # ── 3. SÉCURITÉ ──────────────────────────────────────────────────────────
+  securite:
+    name: Sécurité
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      mesures: ${{ steps.compter.outputs.mesures }}
+      constats: ${{ steps.compter.outputs.constats }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          # Gitleaks lit l'HISTOIRE : un secret commité puis retiré reste compromis.
+          fetch-depth: 0
+
+      - name: Gitleaks
+        continue-on-error: true
+        run: |
+          VERSION=8.30.1
+          curl -sSfL -o gitleaks.tar.gz \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${VERSION}/gitleaks_${VERSION}_linux_x64.tar.gz"
+          tar -xzf gitleaks.tar.gz gitleaks
+          ./gitleaks detect --source . --redact --report-format json \
+            --report-path gitleaks.json --exit-code 0
+
+      - name: SBOM (Syft)
+        continue-on-error: true
+        uses: anchore/sbom-action@v0
+        with:
+          path: .
+          format: cyclonedx-json
+          output-file: sbom.json
+          upload-artifact: false
+
+      - name: Vulnérabilités (Grype)
+        continue-on-error: true
+        uses: anchore/scan-action@v7
+        with:
+          sbom: sbom.json
+          output-format: json
+          output-file: grype.json
+          fail-build: false
+
+      - name: Compter
+        id: compter
+        if: always()
+        run: |
+          compte() {
+            if [ -f grype.json ]; then
+              jq --arg s "$1" '[.matches[]? | select((.vulnerability.severity|ascii_downcase)==$s)] | length' grype.json
+            else
+              echo 0
+            fi
+          }
+          fuites=0
+          [ -f gitleaks.json ] && fuites=$(jq 'length' gitleaks.json)
+          {
+            echo "# TYPE ci_security_vulnerabilities_total gauge"
+            for s in critical high medium low negligible unknown; do
+              echo "ci_security_vulnerabilities_total{scanner=\"grype\",severite=\"$s\"} $(compte "$s")"
+            done
+            echo "# TYPE ci_secrets_leaks_total gauge"
+            echo "ci_secrets_leaks_total{scanner=\"gitleaks\"} $fuites"
+          } > securite.prom
+          cat securite.prom
+          # Le détail part à Loki : une ligne par vulnérabilité (200 au plus), une par fuite.
+          : > constats.jsonl
+          if [ -f grype.json ]; then
+            jq -c '.matches[]? | {category:"security_finding", tool:"grype",
+                    severity:.vulnerability.severity, id:.vulnerability.id,
+                    package:.artifact.name, version:.artifact.version,
+                    fix:((.vulnerability.fix.versions // []) | join(","))}' grype.json \
+              | head -200 >> constats.jsonl
+          fi
+          if [ -f gitleaks.json ]; then
+            jq -c '.[]? | {category:"secret_leak", tool:"gitleaks", severity:"High",
+                    rule:.RuleID, file:.File, commit:.Commit}' gitleaks.json >> constats.jsonl
+          fi
+          echo "::notice title=Sécurité::$(wc -l < constats.jsonl) constat(s) — détail dans Loki"
+          {
+            echo "mesures=$(base64 -w0 < securite.prom)"
+            echo "constats=$(gzip -c constats.jsonl | base64 -w0)"
+          } >> "$GITHUB_OUTPUT"
+
+  # ── 4. EXPORT ────────────────────────────────────────────────────────────
+  # `always()` : un pipeline en échec est justement celui qu'un tableau de bord doit montrer.
+  export:
+    name: Export Grafana
+    needs: [detection, sonar, securite]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      PUSHGATEWAY_URL: ${{ vars.PUSHGATEWAY_URL || secrets.PUSHGATEWAY_URL }}
+      LOKI_URL: ${{ vars.LOKI_URL || secrets.LOKI_URL }}
+      TS_CLIENT: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+      TS_KEY: ${{ secrets.TS_AUTHKEY }}
+      SONAR: ${{ needs.sonar.result }}
+      SECURITE: ${{ needs.securite.result }}
+      MESURES_SONAR: ${{ needs.sonar.outputs.mesures }}
+      MESURES_SECURITE: ${{ needs.securite.outputs.mesures }}
+      CONSTATS: ${{ needs.securite.outputs.constats }}
+      BRANCHE: ${{ github.ref_name }}
+    steps:
+      - name: Rejoindre Tailscale (clef)
+        if: (env.PUSHGATEWAY_URL != '' || env.LOKI_URL != '') && env.TS_KEY != ''
+        continue-on-error: true
+        uses: tailscale/github-action@v4
+        with:
+          authkey: ${{ secrets.TS_AUTHKEY }}
+
+      - name: Rejoindre Tailscale (client OAuth)
+        if: (env.PUSHGATEWAY_URL != '' || env.LOKI_URL != '') && env.TS_KEY == '' && env.TS_CLIENT != ''
+        continue-on-error: true
+        uses: tailscale/github-action@v4
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
+          tags: tag:ci
+
+      - name: Pousser vers le Pushgateway
+        continue-on-error: true
+        run: |
+          if [ -z "$PUSHGATEWAY_URL" ]; then
+            echo "::notice title=Pushgateway non configuré::PUSHGATEWAY_URL manquant — métriques non exportées."
+            exit 0
+          fi
+          ok() { [ "$1" = "success" ] && echo 1 || echo 0; }
+          branche=$(printf '%s' "$BRANCHE" | tr '/' '_')
+          global=$(( $(ok "$SONAR") * $(ok "$SECURITE") ))
+          {
+            echo "# TYPE ci_pipeline_status gauge"
+            echo "ci_pipeline_status{workflow=\"qualite-supervision\"} $global"
+            echo "# TYPE ci_job_status gauge"
+            echo "ci_job_status{etape=\"sonar\"} $(ok "$SONAR")"
+            echo "ci_job_status{etape=\"securite\"} $(ok "$SECURITE")"
+            if [ -n "$MESURES_SONAR" ]; then printf '%s' "$MESURES_SONAR" | base64 -d; fi
+            if [ -n "$MESURES_SECURITE" ]; then printf '%s' "$MESURES_SECURITE" | base64 -d; fi
+            echo "# TYPE ci_pipeline_timestamp gauge"
+            echo "ci_pipeline_timestamp $(date +%s)"
+          } > tout.prom
+          cat tout.prom
+          curl --fail --silent --show-error --max-time 20 --data-binary @tout.prom \
+            "${PUSHGATEWAY_URL%/}/metrics/job/ci/projet/$PROJET/branche/$branche/composant/qualite" \
+            || { echo "::notice title=Pushgateway injoignable::métriques non exportées, la construction n'en dépend pas."; exit 0; }
+          echo "métriques poussées"
+
+      - name: Pousser vers Loki
+        continue-on-error: true
+        run: |
+          if [ -z "$LOKI_URL" ]; then
+            echo "::notice title=Loki non configuré::LOKI_URL manquant — détails non exportés."
+            exit 0
+          fi
+          # Horodatage en nanosecondes construit en TEXTE : un nombre de 19 chiffres perdrait sa
+          # précision dans jq (flottant) et Loki rejetterait la notation scientifique (400).
+          secondes=$(date +%s)
+          {
+            jq -cn --arg sonar "$SONAR" --arg securite "$SECURITE" --arg commit "$GITHUB_SHA" \
+              --arg run "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+              '{category:"pipeline_summary", sonar:$sonar, securite:$securite, commit:$commit, run:$run}'
+            if [ -n "$CONSTATS" ]; then printf '%s' "$CONSTATS" | base64 -d | gunzip; fi
+          } | jq -cs --arg s "$secondes" --arg app "$PROJET" --arg branch "$BRANCHE" \
+                --arg workflow "$GITHUB_WORKFLOW" '
+            { streams: [ { stream: { app: $app, pipeline: "qualite", branch: $branch,
+                                     workflow: $workflow, tool: "qualite" },
+                           values: [ to_entries[] | [ ($s + (("000000000" + (.key|tostring))[-9:])), (.value|tojson) ] ] } ] }' \
+            > loki.json
+          curl --fail --silent --show-error --max-time 20 -H 'Content-Type: application/json' \
+            --data @loki.json "${LOKI_URL%/}/loki/api/v1/push" \
+            || { echo "::notice title=Loki injoignable::détails non exportés, la construction n'en dépend pas."; exit 0; }
+          echo "détails poussés"
