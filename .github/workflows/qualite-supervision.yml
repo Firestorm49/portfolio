@@ -17,9 +17,9 @@
 
 name: Qualité et supervision
 
+# Declencheur automatique retire : la CI commune (ci-commune.yml) fait
+# desormais ce travail. Conserve pour pouvoir le relancer a la main.
 on:
-  push:
-    branches: [develop, main, master, principale]
   workflow_dispatch:
 
 permissions:

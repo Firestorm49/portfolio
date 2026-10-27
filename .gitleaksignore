@@ -1,0 +1,12 @@
+# Faux positifs releves par gitleaks 8.30.1, une empreinte
+# par constat. Un nouveau secret n'est pas couvert par ce
+# fichier : il remontera comme avant.
+
+# curl-auth-user - .github/workflows/qualite-supervision.yml:201
+b128ac2af9ac27ffb5719def3cb501124abb863c:.github/workflows/qualite-supervision.yml:curl-auth-user:201
+# curl-auth-user - .github/workflows/qualite-supervision.yml:205
+b128ac2af9ac27ffb5719def3cb501124abb863c:.github/workflows/qualite-supervision.yml:curl-auth-user:205
+# curl-auth-user - .github/workflows/qualite-supervision.yml:207
+b128ac2af9ac27ffb5719def3cb501124abb863c:.github/workflows/qualite-supervision.yml:curl-auth-user:207
+# curl-auth-user - .github/workflows/qualite-supervision.yml:216
+b128ac2af9ac27ffb5719def3cb501124abb863c:.github/workflows/qualite-supervision.yml:curl-auth-user:216
