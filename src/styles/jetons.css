@@ -1,0 +1,84 @@
+/*
+ * Jetons du portfolio, identité « Ardoise et brique », en clair et en sombre (data-mode = clair, sombre).
+ * Aucune couleur écrite en dur dans les composants : tout passe par ces variables.
+ */
+
+:root {
+  /* Espacements : multiples de 4 px */
+  --e-1: 4px;
+  --e-2: 8px;
+  --e-3: 12px;
+  --e-4: 16px;
+  --e-5: 24px;
+  --e-6: 32px;
+  --e-7: 48px;
+  --e-8: 64px;
+  --marge-page: 32px;
+
+  /* Rayons : deux */
+  --r-1: 4px;
+  --r-2: 8px;
+
+  /* Tailles de texte : rapport 1,2 */
+  --t-xs: 0.8125rem; /* 13 px */
+  --t-s: 0.875rem;   /* 14 px */
+  --t-m: 1rem;       /* 16 px */
+  --t-l: 1.2rem;     /* 19,2 px */
+  --t-xl: 1.44rem;   /* 23 px */
+  --t-2xl: 1.728rem; /* 27,6 px */
+  --t-3xl: 2.488rem; /* 39,8 px */
+
+  --g-texte: 400;
+  --g-fort: 600;
+
+  /* Une seule élévation : fenêtres, notifications, infobulles */
+  --elevation: 0 12px 32px -12px var(--ombre);
+
+  --duree: 160ms;
+  --courbe: cubic-bezier(0.2, 0, 0, 1);
+}
+
+@media (max-width: 640px) {
+  :root { --marge-page: 16px; }
+}
+
+/* ---------- Identité : Ardoise et brique (I3, validée le 01/12/2026) ---------- */
+:root {
+  --police-titre: "Bricolage Grotesque", system-ui, sans-serif;
+  --police-texte: "Atkinson Hyperlegible", system-ui, sans-serif;
+  --police-mono: "JetBrains Mono", ui-monospace, monospace;
+
+  --fond: #f1f2f4;
+  --surface: #ffffff;
+  --surface-2: #e6e8ec;
+  --bordure: #cdd1d8;
+  --bordure-forte: #a3a9b3;
+  --texte: #1c2128;
+  --texte-2: #4f5763;
+  --accent: #a03a27;
+  --accent-survol: #7f2e1f;
+  --sur-accent: #ffffff;
+  --repere: #2f5d62;
+  --ombre: rgba(28, 33, 40, 0.28);
+  --succes: #2e6b45;
+  --attention: #8a5a00;
+}
+[data-mode="sombre"] {
+  color-scheme: dark;
+  --fond: #15181c;
+  --surface: #1d2127;
+  --surface-2: #252a31;
+  --bordure: #343a43;
+  --bordure-forte: #555d69;
+  --texte: #e8eaed;
+  --texte-2: #a4abb5;
+  --accent: #ec8b74;
+  --accent-survol: #f3aa98;
+  --sur-accent: #15181c;
+  --repere: #7db5bb;
+  --ombre: rgba(0, 0, 0, 0.6);
+  --succes: #6fcf97;
+  --attention: #e8b84a;
+}
+
+
