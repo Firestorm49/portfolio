@@ -1,0 +1,65 @@
+@import "@fontsource/bricolage-grotesque/600.css";
+@import "@fontsource/atkinson-hyperlegible/400.css";
+@import "@fontsource/atkinson-hyperlegible/700.css";
+@import "@fontsource/jetbrains-mono/400.css";
+@import "./jetons.css";
+
+*,
+*::before,
+*::after { box-sizing: border-box; }
+
+html {
+  background: var(--fond);
+  color: var(--texte);
+  font-family: var(--police-texte);
+  font-size: 100%;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+  scrollbar-color: var(--bordure-forte) var(--fond);
+  accent-color: var(--accent);
+}
+
+body { margin: 0; }
+
+h1, h2, h3, h4 {
+  font-family: var(--police-titre);
+  font-weight: var(--g-fort);
+  line-height: 1.15;
+  margin: 0;
+  text-wrap: balance;
+}
+
+p { margin: 0; text-wrap: pretty; }
+ul, ol, dl, dd, figure { margin: 0; padding: 0; }
+
+a { color: inherit; }
+
+img { display: block; max-width: 100%; }
+
+::selection { background: var(--accent); color: var(--sur-accent); }
+input, textarea { caret-color: var(--accent); }
+
+:focus-visible {
+  outline: 2px solid var(--repere);
+  outline-offset: 2px;
+}
+
+.mono {
+  font-family: var(--police-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.visuellement-cache {
+  position: absolute !important;
+  width: 1px; height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    transition-duration: 0ms !important;
+    animation-duration: 0ms !important;
+  }
+}

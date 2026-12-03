@@ -42,9 +42,19 @@ export type Project = {
   /** Technical notes: architecture, hard problems solved. */
   technical: string[];
   /** Sub-components (used by Sigma for its extensions). */
+  /** Écrans réels ; un écran sans `src` est un emplacement à fournir. */
+  captures?: Capture[];
+  /** Couches de l'architecture, du haut (interface) vers le bas (livraison). */
+  couches?: Couche[];
   subComponents?: {
     title: string;
     intro: string;
     items: SubComponent[];
   };
 };
+
+export type Capture = { src: string; legende: string; format?: 'bureau' | 'telephone' };
+
+export type Couche = { nom: string; techno: string; role: string };
+
+export type Etape = { periode: string; poste: string; lieu: string; resume: string; techno?: string };

@@ -1,0 +1,29 @@
+# Réponses : rapport des composants du portfolio, v1
+
+- identite-3 Ardoise et brique : I3
+- 1 Barre du haut : validé
+- 2 Menu sur téléphone : validé
+- 3 Pied de page : validé
+- 4 Présentation : validé
+- 5 Carte de projet phare : validé
+- 6 Filtres du catalogue : validé
+- 7 Tableau du catalogue : validé
+- 8 Statut de projet : validé
+- 9 Technologies : validé
+- 10 Aucun résultat : validé
+- 11 En-tête de fiche projet : validé
+- 12 Galerie d’écrans : validé
+- 13 Visionneuse plein écran : validé
+- 14 Fonctionnalités : validé
+- 15 Architecture : validé
+- 16 Notes techniques : validé
+- 17 Projet précédent et suivant : validé
+- 18 Parcours : validé
+- 19 Contact : validé
+- 20 Boutons : validé
+- 21 Champ de recherche : validé
+- 22 Liste déroulante : validé
+- 23 Groupe segmenté : validé
+- 24 Notification : validé
+- 25 Dépôt privé : validé
+- 26 Infobulle : validé
